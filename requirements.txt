@@ -5,6 +5,12 @@ django-cors-headers==4.3.1
 python-decouple==3.8
 django-extensions==3.2.3
 
+# Production server
+gunicorn==21.2.0
+
+# Database drivers
+psycopg2-binary==2.9.9
+
 # Image handling and processing
 Pillow==10.1.0
 pillow-heif==0.13.0
@@ -25,25 +31,18 @@ python-dateutil==2.8.2
 # Additional utilities for document generation
 lxml==4.9.3
 
-# Optional: Background task processing (if you want async report generation)
+# Cloud storage for media files (recommended for production)
+django-storages==1.14.2
+boto3==1.34.0  # For AWS S3
+# Or alternatively for Cloudinary:
+# cloudinary==1.36.0
+
+# Background task processing (optional)
 # celery==5.3.4
 # redis==5.0.1
 
-# Optional: PostgreSQL support for production
-# psycopg2-binary==2.9.9
-
-# Optional: Development tools
+# Development tools (optional - only install in development)
 # django-debug-toolbar==4.2.0
 
-# Optional: Advanced image processing
-# opencv-python==4.8.1.78
-
-# Optional: PDF manipulation
-# PyPDF2==3.0.1
-
-# Optional: Excel file handling (if needed for data import/export)
-# openpyxl==3.1.2
-# xlsxwriter==3.1.9
-
 # Security and validation
-# bleach==6.1.0  # For sanitizing HTML content
+whitenoise==6.6.0  # For serving static files efficiently

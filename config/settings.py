@@ -24,6 +24,8 @@ if config('HEROKU', default=False, cast=bool):
     ALLOWED_HOSTS.append('.herokuapp.com')
 if config('RAILWAY', default=False, cast=bool):
     ALLOWED_HOSTS.append('.railway.app')
+if config('RENDER', default=False, cast=bool):
+    ALLOWED_HOSTS.append('.onrender.com')
 
 # Auto-detect dev tunnels
 DEV_TUNNEL_URL = config('DEV_TUNNEL_URL', default='')
@@ -64,9 +66,16 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',  # Always include for flexibility
     'django.middleware.security.SecurityMiddleware',
+]
+
+# Add WhiteNoise for static files in production
+if not DEBUG:
+    MIDDLEWARE.append('whitenoise.middleware.WhiteNoiseMiddleware')
+
+MIDDLEWARE.extend([
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
-]
+])
 
 # Add CSRF only in production
 if not DEBUG:
@@ -95,6 +104,15 @@ TEMPLATES = [
         },
     },
 ]
+
+# Template caching for production
+if not DEBUG:
+    TEMPLATES[0]['OPTIONS']['loaders'] = [
+        ('django.template.loaders.cached.Loader', [
+            'django.template.loaders.filesystem.Loader',
+            'django.template.loaders.app_directories.Loader',
+        ]),
+    ]
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
@@ -160,6 +178,17 @@ else:
         }
     }
 
+# Performance optimizations for production
+if not DEBUG:
+    # Database connection pooling
+    DATABASES['default'].update({
+        'CONN_MAX_AGE': 60,  # Keep connections alive for 60 seconds
+        'OPTIONS': {
+            'MAX_CONNS': 20,
+            'MIN_CONNS': 5,
+        }
+    })
+
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -186,9 +215,65 @@ USE_TZ = True
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
+# Static files handling for production
+if not DEBUG:
+    STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+
 # SMART MEDIA FILES - Works in any environment
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# CRITICAL: File storage configuration for Render
+if not DEBUG:
+    # Option 1: AWS S3 Storage (Recommended)
+    if config('AWS_ACCESS_KEY_ID', default=None):
+        DEFAULT_FILE_STORAGE = 'storages.backends.s3boto3.S3Boto3Storage'
+        AWS_ACCESS_KEY_ID = config('AWS_ACCESS_KEY_ID')
+        AWS_SECRET_ACCESS_KEY = config('AWS_SECRET_ACCESS_KEY')
+        AWS_STORAGE_BUCKET_NAME = config('AWS_STORAGE_BUCKET_NAME')
+        AWS_S3_REGION_NAME = config('AWS_S3_REGION_NAME', default='us-east-1')
+        AWS_DEFAULT_ACL = 'public-read'
+        AWS_S3_CUSTOM_DOMAIN = f'{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com'
+        AWS_S3_OBJECT_PARAMETERS = {
+            'CacheControl': 'max-age=86400',
+        }
+        # Separate static and media files
+        AWS_STATIC_LOCATION = 'static'
+        AWS_MEDIA_LOCATION = 'media'
+        STATICFILES_STORAGE = 'storages.backends.s3boto3.S3StaticStorage'
+        DEFAULT_FILE_STORAGE = 'storages.backends.s3boto3.S3Boto3Storage'
+        
+        # Update URLs
+        STATIC_URL = f'https://{AWS_S3_CUSTOM_DOMAIN}/{AWS_STATIC_LOCATION}/'
+        MEDIA_URL = f'https://{AWS_S3_CUSTOM_DOMAIN}/{AWS_MEDIA_LOCATION}/'
+    
+    # Option 2: Cloudinary Storage (Alternative)
+    elif config('CLOUDINARY_CLOUD_NAME', default=None):
+        import cloudinary
+        import cloudinary.uploader
+        import cloudinary.api
+        
+        cloudinary.config(
+            cloud_name=config('CLOUDINARY_CLOUD_NAME'),
+            api_key=config('CLOUDINARY_API_KEY'),
+            api_secret=config('CLOUDINARY_API_SECRET')
+        )
+        DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
+        CLOUDINARY_STORAGE = {
+            'CLOUD_NAME': config('CLOUDINARY_CLOUD_NAME'),
+            'API_KEY': config('CLOUDINARY_API_KEY'),
+            'API_SECRET': config('CLOUDINARY_API_SECRET'),
+        }
+    
+    else:
+        # Fallback: Local storage with warning
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "⚠️ WARNING: Using local file storage in production. "
+            "Files will be lost on Render restart. "
+            "Please configure AWS S3 or Cloudinary for production."
+        )
 
 # Custom User Model
 AUTH_USER_MODEL = 'authentication.CAUser'
@@ -271,13 +356,24 @@ SECURE_BROWSER_XSS_FILTER = not DEBUG
 SECURE_CONTENT_TYPE_NOSNIFF = not DEBUG
 X_FRAME_OPTIONS = 'SAMEORIGIN'
 
-# Production security
+# Production security enhancements
 if not DEBUG:
+    # Security settings for production
     SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+    
+    # Session security
+    SESSION_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    
+    # CSRF security
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_HTTPONLY = True
+    CSRF_USE_SESSIONS = True
 
 # CSRF settings
 CSRF_COOKIE_SECURE = not DEBUG
@@ -371,6 +467,15 @@ REPORT_SETTINGS = {
     'SAVE_TEMP_FILES': DEBUG,
 }
 
+# Update REPORT_SETTINGS for production
+if not DEBUG:
+    REPORT_SETTINGS.update({
+        'SAVE_TEMP_FILES': False,  # Don't save temp files in production
+        'CLEANUP_TEMP_FILES': True,  # Clean up after generation
+        'MAX_REPORT_SIZE': 50 * 1024 * 1024,  # 50MB max report size
+        'GENERATION_TIMEOUT': 300,  # 5 minutes timeout
+    })
+
 # Create required directories
 for directory in [
     MEDIA_ROOT,
@@ -383,7 +488,7 @@ for directory in [
 
 # SMART LOGGING - Adapts to environment
 log_level = 'DEBUG' if DEBUG else 'INFO'
-log_file = BASE_DIR / 'logs' / 'django.log' if DEBUG else '/var/log/ca_inspection/django.log'
+log_file = BASE_DIR / 'logs' / 'django.log' if DEBUG else '/tmp/django.log'
 
 LOGGING = {
     'version': 1,
@@ -394,7 +499,7 @@ LOGGING = {
             'style': '{',
         },
         'simple': {
-            'format': '{levelname} {message}',
+            'format': '{levelname} {asctime} {message}',
             'style': '{',
         },
     },
@@ -404,8 +509,10 @@ LOGGING = {
             'formatter': 'simple',
         },
         'file': {
-            'class': 'logging.FileHandler',
+            'class': 'logging.handlers.RotatingFileHandler',
             'filename': log_file,
+            'maxBytes': 1024*1024*5,  # 5 MB
+            'backupCount': 3,
             'formatter': 'verbose',
         },
     },
@@ -426,6 +533,9 @@ LOGGING = {
         },
     },
 }
+
+# Health check endpoint for monitoring
+HEALTH_CHECK_URL = '/health/'
 
 # Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -467,6 +577,15 @@ INSPECTION_REPORT_CONSTANTS = {
         'MAX_ERP_TV': 10.0,
     }
 }
+
+# Print production configuration summary
+if not DEBUG:
+    print("🚀 CA Inspection System - Production Configuration")
+    print(f"📊 Database: {DATABASES['default']['ENGINE'].split('.')[-1]}")
+    print(f"📁 File Storage: {'AWS S3' if config('AWS_ACCESS_KEY_ID', default=None) else 'Cloudinary' if config('CLOUDINARY_CLOUD_NAME', default=None) else 'Local (⚠️ WARNING)'}")
+    print(f"🔒 SSL Redirect: {config('SECURE_SSL_REDIRECT', default=True, cast=bool)}")
+    print(f"📧 Email Backend: {EMAIL_BACKEND.split('.')[-1]}")
+    print("✅ Production settings loaded successfully!")
 
 # Print environment info (helpful for debugging)
 if DEBUG:
